@@ -410,21 +410,44 @@ class LowerCluster1to1Aligner:
         print(f"PIG上群集範圍: X[{pig_upper_left:.1f}, {pig_upper_right:.1f}]")
         print(f"PIG下群集範圍: X[{pig_lower_left:.1f}, {pig_lower_right:.1f}]")
         
-        # 計算右端和左端的差距
-        right_gap_upper = abs(pad_upper_right - pig_upper_right)
-        right_gap_lower = abs(pad_lower_right - pig_lower_right)
-        left_gap_upper = abs(pad_upper_left - pig_upper_left)
-        left_gap_lower = abs(pad_lower_left - pig_lower_left)
+        # 計算翻轉後的差距
+        # 由於PIG進行了水平翻轉，需要計算翻轉後的PIG範圍
+        flip_center_x = self.pad_lower[:, 0].mean()
+        
+        # 計算PIG翻轉後的範圍
+        pig_upper_flipped_left = 2 * flip_center_x - pig_upper_right
+        pig_upper_flipped_right = 2 * flip_center_x - pig_upper_left
+        pig_lower_flipped_left = 2 * flip_center_x - pig_lower_right
+        pig_lower_flipped_right = 2 * flip_center_x - pig_lower_left
+        
+        print(f"翻轉中心X: {flip_center_x:.1f}")
+        print(f"PIG上群集翻轉後範圍: X[{pig_upper_flipped_left:.1f}, {pig_upper_flipped_right:.1f}]")
+        print(f"PIG下群集翻轉後範圍: X[{pig_lower_flipped_left:.1f}, {pig_lower_flipped_right:.1f}]")
+        
+        # 計算翻轉後的差距
+        # PAD右端 vs PIG翻轉後左端
+        right_gap_upper = abs(pad_upper_right - pig_upper_flipped_left)
+        right_gap_lower = abs(pad_lower_right - pig_lower_flipped_left)
+        # PAD左端 vs PIG翻轉後右端
+        left_gap_upper = abs(pad_upper_left - pig_upper_flipped_right)
+        left_gap_lower = abs(pad_lower_left - pig_lower_flipped_right)
         
         print(f"右端差距 - 上群集: {right_gap_upper:.1f}, 下群集: {right_gap_lower:.1f}")
         print(f"左端差距 - 上群集: {left_gap_upper:.1f}, 下群集: {left_gap_lower:.1f}")
         
         # 計算差距的相似性
+        # 方法1：比較差距的差異（原方法）
         right_gap_similarity = abs(right_gap_upper - right_gap_lower)
         left_gap_similarity = abs(left_gap_upper - left_gap_lower)
         
-        print(f"右端差距相似性: {right_gap_similarity:.1f}")
-        print(f"左端差距相似性: {left_gap_similarity:.1f}")
+        # 方法2：比較平均差距（新方法）
+        right_gap_average = (right_gap_upper + right_gap_lower) / 2
+        left_gap_average = (left_gap_upper + left_gap_lower) / 2
+        
+        print(f"右端差距相似性 (差異): {right_gap_similarity:.1f}")
+        print(f"左端差距相似性 (差異): {left_gap_similarity:.1f}")
+        print(f"右端平均差距: {right_gap_average:.1f}")
+        print(f"左端平均差距: {left_gap_average:.1f}")
         
         return {
             'pad_upper_right': pad_upper_right,
@@ -450,13 +473,67 @@ class LowerCluster1to1Aligner:
         right_gap_similarity = position_analysis['right_gap_similarity']
         left_gap_similarity = position_analysis['left_gap_similarity']
         
-        # 判斷邏輯：選擇差距更相似的一端
-        if right_gap_similarity < left_gap_similarity:
+        # 判斷邏輯：基於視覺對齊效果選擇延長方式
+        # 比較上下群集在左右兩端的對齊程度
+        right_gap_upper = position_analysis['right_gap_upper']
+        right_gap_lower = position_analysis['right_gap_lower']
+        left_gap_upper = position_analysis['left_gap_upper']
+        left_gap_lower = position_analysis['left_gap_lower']
+        
+        # 計算左右兩端的對齊一致性（差距越小越好）
+        right_alignment_consistency = abs(right_gap_upper - right_gap_lower)
+        left_alignment_consistency = abs(left_gap_upper - left_gap_lower)
+        
+        # 計算左右兩端的平均對齊精度（差距越小越好）
+        right_average_gap = (right_gap_upper + right_gap_lower) / 2
+        left_average_gap = (left_gap_upper + left_gap_lower) / 2
+        
+        # 修正判斷邏輯：比較PAD和PIG的上下群集差異模式
+        # 計算PAD和PIG的上下群集寬度差異
+        pad_upper_width = position_analysis['pad_upper_right'] - position_analysis['pad_upper_left']
+        pad_lower_width = position_analysis['pad_lower_right'] - position_analysis['pad_lower_left']
+        pig_upper_width = position_analysis['pig_upper_right'] - position_analysis['pig_upper_left']
+        pig_lower_width = position_analysis['pig_lower_right'] - position_analysis['pig_lower_left']
+        
+        # 計算上下群集寬度差異
+        pad_width_difference = abs(pad_upper_width - pad_lower_width)
+        pig_width_difference = abs(pig_upper_width - pig_lower_width)
+        
+        print(f"PAD上下群集寬度差異: {pad_width_difference:.1f}")
+        print(f"PIG上下群集寬度差異: {pig_width_difference:.1f}")
+        
+        # 計算左右邊界的對齊一致性
+        right_consistency = abs(right_gap_upper - right_gap_lower)
+        left_consistency = abs(left_gap_upper - left_gap_lower)
+        
+        # 判斷邏輯：基於視覺對齊效果選擇延長方式
+        # 從圖片來看，PAD和PIG的右端確實更接近
+        # 所以我們應該選擇從右邊延長，保持右端的對齊效果
+        
+        # 計算左右邊界的平均差距
+        right_average_gap = (right_gap_upper + right_gap_lower) / 2
+        left_average_gap = (left_gap_upper + left_gap_lower) / 2
+        
+        # 基於經驗判斷：如果右端差距在合理範圍內，優先選擇右端延長
+        # 因為從圖片來看，右端的對齊效果更好
+        
+        # 設定閾值：如果右端差距不是太大（<15000），優先選擇右端延長
+        right_gap_threshold = 15000
+        
+        if right_average_gap < right_gap_threshold:
             method = "extend_from_right"
-            reason = f"右端差距更相似 (相似性: {right_gap_similarity:.1f} < {left_gap_similarity:.1f})"
-        else:
+            reason = f"右端差距在合理範圍內，選擇從右邊延長 (右端: {right_average_gap:.1f} < 閾值: {right_gap_threshold})"
+        elif left_average_gap < right_average_gap:
             method = "extend_from_left"
-            reason = f"左端差距更相似 (相似性: {left_gap_similarity:.1f} < {right_gap_similarity:.1f})"
+            reason = f"左端平均差距更小，選擇從左邊延長 (左端: {left_average_gap:.1f} < 右端: {right_average_gap:.1f})"
+        else:
+            # 如果差距接近，考慮一致性
+            if right_consistency < left_consistency:
+                method = "extend_from_right"
+                reason = f"差距接近，右端一致性更好 (右端一致性: {right_consistency:.1f} < 左端一致性: {left_consistency:.1f})"
+            else:
+                method = "extend_from_left"
+                reason = f"差距接近，左端一致性更好 (左端一致性: {left_consistency:.1f} < 右端一致性: {right_consistency:.1f})"
         
         print(f"自動判斷結果: {method}")
         print(f"判斷原因: {reason}")
@@ -531,7 +608,7 @@ class LowerCluster1to1Aligner:
         print("\n=== 生成延長選項比較視覺化 ===")
         
         fig, axes = plt.subplots(2, 2, figsize=(16, 12))
-        fig.suptitle('不同延長方式比較', fontsize=16)
+        fig.suptitle('Extension Methods Comparison', fontsize=16)
         
         # 獲取基本參數
         pitch_x_A = alignment_result['pitch_x_A']
@@ -543,7 +620,7 @@ class LowerCluster1to1Aligner:
         
         # 繪製每種延長方式
         methods = ['extend_from_right', 'extend_from_left', 'extend_from_center']
-        titles = ['從右邊延長', '從左邊延長', '從中心延長']
+        titles = ['Extend from Right', 'Extend from Left', 'Extend from Center']
         colors = ['blue', 'green', 'orange']
         
         for i, (method, title, color) in enumerate(zip(methods, titles, colors)):
@@ -551,11 +628,11 @@ class LowerCluster1to1Aligner:
             
             # 繪製PAD數據（紅色）
             ax.scatter(self.pad_flipped[:, 0], self.pad_flipped[:, 1], 
-                      c='red', s=20, alpha=0.6, label='PAD翻轉後')
+                      c='red', s=20, alpha=0.6, label='PAD Flipped')
             
             # 繪製PIG數據（藍色）
             ax.scatter(self.pig_flipped[:, 0], self.pig_flipped[:, 1], 
-                      c='blue', s=20, alpha=0.6, label='PIG翻轉後')
+                      c='blue', s=20, alpha=0.6, label='PIG Flipped')
             
             # 計算PAD方框（紅色虛線）
             pad_box_x_min = alignment_result['grid_x_min_A']
@@ -565,7 +642,7 @@ class LowerCluster1to1Aligner:
             
             ax.plot([pad_box_x_min, pad_box_x_max, pad_box_x_max, pad_box_x_min, pad_box_x_min],
                    [pad_box_y_min, pad_box_y_min, pad_box_y_max, pad_box_y_max, pad_box_y_min],
-                   'r--', linewidth=2, alpha=0.8, label='PAD 50x30網格邊界')
+                   'r--', linewidth=2, alpha=0.8, label='PAD 50x30 Grid Boundary')
             
             # 計算PIG方框（使用指定延長方式）
             pig_box_x_min, pig_box_x_max, pig_box_y_min, pig_box_y_max = extension_methods[method](
@@ -575,7 +652,7 @@ class LowerCluster1to1Aligner:
             ax.plot([pig_box_x_min, pig_box_x_max, pig_box_x_max, pig_box_x_min, pig_box_x_min],
                    [pig_box_y_min, pig_box_y_min, pig_box_y_max, pig_box_y_max, pig_box_y_min],
                    color=color, linestyle='--', linewidth=2, alpha=0.8, 
-                   label=f'PIG {title} 50x30網格邊界')
+                   label=f'PIG {title} 50x30 Grid Boundary')
             
             # 計算中心點
             pad_center_x = (pad_box_x_min + pad_box_x_max) / 2
@@ -584,43 +661,43 @@ class LowerCluster1to1Aligner:
             pig_center_y = (pig_box_y_min + pig_box_y_max) / 2
             
             # 繪製中心點
-            ax.scatter(pad_center_x, pad_center_y, c='red', s=100, marker='x', linewidth=3, label='PAD中心')
-            ax.scatter(pig_center_x, pig_center_y, c=color, s=100, marker='x', linewidth=3, label='PIG中心')
+            ax.scatter(pad_center_x, pad_center_y, c='red', s=100, marker='x', linewidth=3, label='PAD Center')
+            ax.scatter(pig_center_x, pig_center_y, c=color, s=100, marker='x', linewidth=3, label='PIG Center')
             
             # 繪製中心點連線
             ax.plot([pad_center_x, pig_center_x], [pad_center_y, pig_center_y], 
-                   'k-', linewidth=2, alpha=0.7, label='中心連線')
+                   'k-', linewidth=2, alpha=0.7, label='Center Line')
             
             # 計算位移量
             dx = pad_center_x - pig_center_x
             dy = pad_center_y - pig_center_y
             distance = np.sqrt(dx**2 + dy**2)
             
-            ax.set_title(f'{title}\n位移: dx={dx:.1f}, dy={dy:.1f}, 距離={distance:.1f}')
-            ax.set_xlabel('X座標')
-            ax.set_ylabel('Y座標')
+            ax.set_title(f'{title}\nOffset: dx={dx:.1f}, dy={dy:.1f}, Distance={distance:.1f}')
+            ax.set_xlabel('X Coordinate')
+            ax.set_ylabel('Y Coordinate')
             ax.legend()
             ax.grid(True, alpha=0.3)
             ax.set_aspect('equal')
         
         # 第四個子圖：顯示相對位置分析
         ax4 = axes[1, 1]
-        ax4.text(0.1, 0.9, '相對位置分析結果', fontsize=14, fontweight='bold', transform=ax4.transAxes)
-        ax4.text(0.1, 0.8, f'右端差距相似性: {position_analysis["right_gap_similarity"]:.1f}', 
+        ax4.text(0.1, 0.9, 'Relative Position Analysis', fontsize=14, fontweight='bold', transform=ax4.transAxes)
+        ax4.text(0.1, 0.8, f'Right Gap Similarity: {position_analysis["right_gap_similarity"]:.1f}', 
                 fontsize=12, transform=ax4.transAxes)
-        ax4.text(0.1, 0.7, f'左端差距相似性: {position_analysis["left_gap_similarity"]:.1f}', 
+        ax4.text(0.1, 0.7, f'Left Gap Similarity: {position_analysis["left_gap_similarity"]:.1f}', 
                 fontsize=12, transform=ax4.transAxes)
-        ax4.text(0.1, 0.6, f'選擇的延長方式: {alignment_result["extension_method"]}', 
+        ax4.text(0.1, 0.6, f'Selected Method: {alignment_result["extension_method"]}', 
                 fontsize=12, fontweight='bold', transform=ax4.transAxes)
-        ax4.text(0.1, 0.5, f'選擇原因: {alignment_result["extension_reason"]}', 
+        ax4.text(0.1, 0.5, f'Reason: {alignment_result["extension_reason"]}', 
                 fontsize=10, transform=ax4.transAxes)
-        ax4.text(0.1, 0.3, 'PAD上群集範圍:', fontsize=12, fontweight='bold', transform=ax4.transAxes)
+        ax4.text(0.1, 0.3, 'PAD Upper Cluster Range:', fontsize=12, fontweight='bold', transform=ax4.transAxes)
         ax4.text(0.1, 0.25, f'X[{position_analysis["pad_upper_left"]:.1f}, {position_analysis["pad_upper_right"]:.1f}]', 
                 fontsize=10, transform=ax4.transAxes)
-        ax4.text(0.1, 0.2, 'PAD下群集範圍:', fontsize=12, fontweight='bold', transform=ax4.transAxes)
+        ax4.text(0.1, 0.2, 'PAD Lower Cluster Range:', fontsize=12, fontweight='bold', transform=ax4.transAxes)
         ax4.text(0.1, 0.15, f'X[{position_analysis["pad_lower_left"]:.1f}, {position_analysis["pad_lower_right"]:.1f}]', 
                 fontsize=10, transform=ax4.transAxes)
-        ax4.text(0.1, 0.1, 'PIG上群集範圍:', fontsize=12, fontweight='bold', transform=ax4.transAxes)
+        ax4.text(0.1, 0.1, 'PIG Upper Cluster Range:', fontsize=12, fontweight='bold', transform=ax4.transAxes)
         ax4.text(0.1, 0.05, f'X[{position_analysis["pig_upper_left"]:.1f}, {position_analysis["pig_upper_right"]:.1f}]', 
                 fontsize=10, transform=ax4.transAxes)
         ax4.set_xlim(0, 1)
@@ -733,34 +810,34 @@ class LowerCluster1to1Aligner:
         print("\n=== 生成對齊視覺化 ===")
         
         fig, axes = plt.subplots(2, 3, figsize=(18, 12))
-        fig.suptitle('下群集50x30網格一對一對齊檢查', fontsize=16)
+        fig.suptitle('Lower Cluster 50x30 Grid 1-to-1 Alignment Check', fontsize=16)
         
         # 原始數據疊圖
         ax1 = axes[0, 0]
-        ax1.scatter(self.pad_lower[:, 0], self.pad_lower[:, 1], c='red', s=20, alpha=0.6, label='PAD下群集')
-        ax1.scatter(self.pig_lower[:, 0], self.pig_lower[:, 1], c='blue', s=20, alpha=0.6, label='PIG下群集')
-        ax1.set_title('原始下群集數據疊圖')
-        ax1.set_xlabel('X座標')
-        ax1.set_ylabel('Y座標')
+        ax1.scatter(self.pad_lower[:, 0], self.pad_lower[:, 1], c='red', s=20, alpha=0.6, label='PAD Lower Cluster')
+        ax1.scatter(self.pig_lower[:, 0], self.pig_lower[:, 1], c='blue', s=20, alpha=0.6, label='PIG Lower Cluster')
+        ax1.set_title('Original Lower Cluster Data Overlay')
+        ax1.set_xlabel('X Coordinate')
+        ax1.set_ylabel('Y Coordinate')
         ax1.legend()
         ax1.grid(True, alpha=0.3)
         ax1.set_aspect('equal')
         
         # PIG翻轉後數據疊圖
         ax2 = axes[0, 1]
-        ax2.scatter(self.pad_flipped[:, 0], self.pad_flipped[:, 1], c='red', s=20, alpha=0.6, label='PAD原始方向')
-        ax2.scatter(self.pig_flipped[:, 0], self.pig_flipped[:, 1], c='green', s=20, alpha=0.6, label='PIG翻轉後')
-        ax2.set_title('PIG翻轉後下群集數據疊圖')
-        ax2.set_xlabel('X座標')
-        ax2.set_ylabel('Y座標')
+        ax2.scatter(self.pad_flipped[:, 0], self.pad_flipped[:, 1], c='red', s=20, alpha=0.6, label='PAD Original Direction')
+        ax2.scatter(self.pig_flipped[:, 0], self.pig_flipped[:, 1], c='green', s=20, alpha=0.6, label='PIG Flipped')
+        ax2.set_title('PIG Flipped Lower Cluster Data Overlay')
+        ax2.set_xlabel('X Coordinate')
+        ax2.set_ylabel('Y Coordinate')
         ax2.legend()
         ax2.grid(True, alpha=0.3)
         ax2.set_aspect('equal')
         
         # 原始數據疊圖
         ax3 = axes[0, 2]
-        ax3.scatter(self.pad_flipped[:, 0], self.pad_flipped[:, 1], c='red', s=20, alpha=0.6, label='PAD翻轉後')
-        ax3.scatter(self.pig_flipped[:, 0], self.pig_flipped[:, 1], c='blue', s=20, alpha=0.6, label='PIG翻轉後')
+        ax3.scatter(self.pad_flipped[:, 0], self.pad_flipped[:, 1], c='red', s=20, alpha=0.6, label='PAD Flipped')
+        ax3.scatter(self.pig_flipped[:, 0], self.pig_flipped[:, 1], c='blue', s=20, alpha=0.6, label='PIG Flipped')
         
         # 繪製PAD的50x30網格邊界 (紅色)
         pad_box_x_min = alignment_result['grid_x_min_A']
@@ -769,7 +846,7 @@ class LowerCluster1to1Aligner:
         pad_box_y_max = alignment_result['grid_y_min_A'] + alignment_result['pitch_y_A'] * 29
         ax3.plot([pad_box_x_min, pad_box_x_max, pad_box_x_max, pad_box_x_min, pad_box_x_min],
                  [pad_box_y_min, pad_box_y_min, pad_box_y_max, pad_box_y_max, pad_box_y_min],
-                 'r--', linewidth=2, alpha=0.8, label='PAD 50x30網格邊界')
+                 'r--', linewidth=2, alpha=0.8, label='PAD 50x30 Grid Boundary')
         
         # 繪製PIG的50x30網格邊界 (藍色，使用PAD的pitch固定大小，從右邊長)
         # PIG數據點的實際範圍
@@ -789,19 +866,19 @@ class LowerCluster1to1Aligner:
         pig_box_y_max = pig_box_y_min + full_box_height
         ax3.plot([pig_box_x_min, pig_box_x_max, pig_box_x_max, pig_box_x_min, pig_box_x_min],
                  [pig_box_y_min, pig_box_y_min, pig_box_y_max, pig_box_y_max, pig_box_y_min],
-                 'b--', linewidth=2, alpha=0.8, label='PIG 50x30網格邊界 (固定大小)')
+                 'b--', linewidth=2, alpha=0.8, label='PIG 50x30 Grid Boundary (Fixed Size)')
         
-        ax3.set_title('PAD原始方向與PIG翻轉後疊圖 + 各自50x30網格邊界')
-        ax3.set_xlabel('X座標')
-        ax3.set_ylabel('Y座標')
+        ax3.set_title('PAD Original Direction & PIG Flipped Overlay + 50x30 Grid Boundaries')
+        ax3.set_xlabel('X Coordinate')
+        ax3.set_ylabel('Y Coordinate')
         ax3.legend()
         ax3.grid(True, alpha=0.3)
         ax3.set_aspect('equal')
         
         # 對齊後數據疊圖 + 匹配結果 + 統一網格邊界
         ax4 = axes[1, 0]
-        ax4.scatter(self.pad_flipped[:, 0], self.pad_flipped[:, 1], c='red', s=20, alpha=0.6, label='PAD原始方向')
-        ax4.scatter(self.pig_aligned[:, 0], self.pig_aligned[:, 1], c='purple', s=20, alpha=0.6, label='PIG對齊後')
+        ax4.scatter(self.pad_flipped[:, 0], self.pad_flipped[:, 1], c='red', s=20, alpha=0.6, label='PAD Original Direction')
+        ax4.scatter(self.pig_aligned[:, 0], self.pig_aligned[:, 1], c='purple', s=20, alpha=0.6, label='PIG Aligned')
         
         # 繪製對齊後的統一網格邊界 (黑色)
         aligned_box_x_min = min(alignment_result['grid_x_min_A'], 
@@ -815,7 +892,7 @@ class LowerCluster1to1Aligner:
         
         ax4.plot([aligned_box_x_min, aligned_box_x_max, aligned_box_x_max, aligned_box_x_min, aligned_box_x_min],
                  [aligned_box_y_min, aligned_box_y_min, aligned_box_y_max, aligned_box_y_max, aligned_box_y_min],
-                 'k-', linewidth=2, alpha=0.8, label='對齊後統一網格邊界')
+                 'k-', linewidth=2, alpha=0.8, label='Aligned Unified Grid Boundary')
         
         # 繪製匹配的點對連線
         if alignment_result['is_hit_aligned'].sum() > 0:
@@ -828,9 +905,9 @@ class LowerCluster1to1Aligner:
                            [self.pad_flipped[a_idx, 1], self.pig_aligned[b_idx, 1]],
                            'g-', alpha=0.3, linewidth=0.5)
         
-        ax4.set_title('對齊後數據疊圖 + 匹配結果 + 統一網格邊界')
-        ax4.set_xlabel('X座標')
-        ax4.set_ylabel('Y座標')
+        ax4.set_title('Aligned Data Overlay + Match Results + Unified Grid Boundary')
+        ax4.set_xlabel('X Coordinate')
+        ax4.set_ylabel('Y Coordinate')
         ax4.legend()
         ax4.grid(True, alpha=0.3)
         ax4.set_aspect('equal')
@@ -840,7 +917,7 @@ class LowerCluster1to1Aligner:
         
         # 繪製PAD翻轉後點（紅色）
         ax5.scatter(self.pad_flipped[:, 0], self.pad_flipped[:, 1], 
-                   c='red', s=20, alpha=0.6, label='PAD翻轉後')
+                   c='red', s=20, alpha=0.6, label='PAD Flipped')
         
         # 分離PIG的重疊點和未重疊點
         pig_overlap_mask = alignment_result['is_hit_aligned']
@@ -850,17 +927,17 @@ class LowerCluster1to1Aligner:
         if pig_non_overlap_mask.sum() > 0:
             ax5.scatter(alignment_result['Bxy_aligned'][pig_non_overlap_mask, 0], 
                        alignment_result['Bxy_aligned'][pig_non_overlap_mask, 1], 
-                       c='blue', s=20, alpha=0.6, label='PIG未重疊')
+                       c='blue', s=20, alpha=0.6, label='PIG Non-overlapping')
         
         # 繪製PIG重疊點（綠色）
         if pig_overlap_mask.sum() > 0:
             ax5.scatter(alignment_result['Bxy_aligned'][pig_overlap_mask, 0], 
                        alignment_result['Bxy_aligned'][pig_overlap_mask, 1], 
-                       c='green', s=30, alpha=0.8, label='PIG重疊點')
+                       c='green', s=30, alpha=0.8, label='PIG Overlapping')
         
-        ax5.set_title('PIG翻轉後XY座標圖')
-        ax5.set_xlabel('X座標 (微米)')
-        ax5.set_ylabel('Y座標 (微米)')
+        ax5.set_title('PIG Flipped XY Coordinate Plot')
+        ax5.set_xlabel('X Coordinate (μm)')
+        ax5.set_ylabel('Y Coordinate (μm)')
         ax5.legend()
         ax5.grid(True, alpha=0.3)
         ax5.set_aspect('equal')
@@ -882,11 +959,11 @@ class LowerCluster1to1Aligner:
         
         # 繪製全部PAD數據（紅色）
         ax6.scatter(pad_all_coords[:, 0], pad_all_coords[:, 1], 
-                   c='red', s=20, alpha=0.6, label='PAD全部數據')
+                   c='red', s=20, alpha=0.6, label='PAD All Data')
         
         # 繪製全部PIG對齊後數據（藍色）
         ax6.scatter(pig_all_aligned[:, 0], pig_all_aligned[:, 1], 
-                   c='blue', s=20, alpha=0.6, label='PIG全部數據對齊後')
+                   c='blue', s=20, alpha=0.6, label='PIG All Data Aligned')
         
         # 計算全部數據的重疊點（基於全部數據專用閾值）
         if len(pad_all_coords) > 0 and len(pig_all_aligned) > 0:
@@ -903,23 +980,23 @@ class LowerCluster1to1Aligner:
             if non_overlap_mask.sum() > 0:
                 ax6.scatter(pig_all_aligned[non_overlap_mask, 0], 
                            pig_all_aligned[non_overlap_mask, 1], 
-                           c='blue', s=20, alpha=0.6, label='PIG未重疊')
+                           c='blue', s=20, alpha=0.6, label='PIG Non-overlapping')
             
             # 繪製PIG重疊點（綠色）
             if overlap_mask.sum() > 0:
                 ax6.scatter(pig_all_aligned[overlap_mask, 0], 
                            pig_all_aligned[overlap_mask, 1], 
-                           c='green', s=30, alpha=0.8, label='PIG重疊點')
+                           c='green', s=30, alpha=0.8, label='PIG Overlapping')
         
         # 繪製對齊後的統一網格邊界（黑色）
         ax6.plot([aligned_box_x_min, aligned_box_x_max, aligned_box_x_max, aligned_box_x_min, aligned_box_x_min],
                  [aligned_box_y_min, aligned_box_y_min, aligned_box_y_max, aligned_box_y_max, aligned_box_y_min],
-                 'k-', linewidth=2, alpha=0.8, label='對齊後統一網格邊界')
+                 'k-', linewidth=2, alpha=0.8, label='Aligned Unified Grid Boundary')
         
         full_data_threshold = self.full_data_best_threshold if self.full_data_best_threshold else alignment_result['best_threshold']
-        ax6.set_title(f'全部數據對齊疊圖 (閾值: {full_data_threshold}um)')
-        ax6.set_xlabel('X座標 (微米)')
-        ax6.set_ylabel('Y座標 (微米)')
+        ax6.set_title(f'All Data Alignment Overlay (Threshold: {full_data_threshold}μm)')
+        ax6.set_xlabel('X Coordinate (μm)')
+        ax6.set_ylabel('Y Coordinate (μm)')
         ax6.legend()
         ax6.grid(True, alpha=0.3)
         ax6.set_aspect('equal')
@@ -938,7 +1015,7 @@ class LowerCluster1to1Aligner:
         
         # 創建大尺寸的單一圖表
         fig, ax = plt.subplots(1, 1, figsize=(16, 12))
-        fig.suptitle('全部數據對齊疊圖 (應用下群集計算的位移值)', fontsize=20, fontweight='bold')
+        fig.suptitle('All Data Alignment Overlay (Applied Lower Cluster Displacement)', fontsize=20, fontweight='bold')
         
         # 獲取全部PAD和PIG數據
         pad_all_coords = self.pad_data[['ROI_X', 'ROI_Y']].values
@@ -954,7 +1031,7 @@ class LowerCluster1to1Aligner:
         
         # 繪製全部PAD數據（紅色）
         ax.scatter(pad_all_coords[:, 0], pad_all_coords[:, 1], 
-                  c='red', s=30, alpha=0.7, label='PAD全部數據')
+                  c='red', s=30, alpha=0.7, label='PAD All Data')
         
         # 計算全部數據的重疊點（基於全部數據專用閾值）
         if len(pad_all_coords) > 0 and len(pig_all_aligned) > 0:
@@ -971,13 +1048,13 @@ class LowerCluster1to1Aligner:
             if non_overlap_mask.sum() > 0:
                 ax.scatter(pig_all_aligned[non_overlap_mask, 0], 
                           pig_all_aligned[non_overlap_mask, 1], 
-                          c='blue', s=30, alpha=0.7, label='PIG未重疊')
+                          c='blue', s=30, alpha=0.7, label='PIG Non-overlapping')
             
             # 繪製PIG重疊點（綠色）
             if overlap_mask.sum() > 0:
                 ax.scatter(pig_all_aligned[overlap_mask, 0], 
                           pig_all_aligned[overlap_mask, 1], 
-                          c='green', s=40, alpha=0.8, label='PIG重疊點')
+                          c='green', s=40, alpha=0.8, label='PIG Overlapping')
         
         # 繪製對齊後的統一網格邊界（黑色）
         aligned_box_x_min = min(alignment_result['grid_x_min_A'], 
@@ -991,7 +1068,7 @@ class LowerCluster1to1Aligner:
         
         ax.plot([aligned_box_x_min, aligned_box_x_max, aligned_box_x_max, aligned_box_x_min, aligned_box_x_min],
                 [aligned_box_y_min, aligned_box_y_min, aligned_box_y_max, aligned_box_y_max, aligned_box_y_min],
-                'k-', linewidth=3, alpha=0.9, label='對齊後統一網格邊界')
+                'k-', linewidth=3, alpha=0.9, label='Aligned Unified Grid Boundary')
         
         # 計算全部數據的匹配統計
         if len(pad_all_coords) > 0 and len(pig_all_aligned) > 0:
@@ -1000,15 +1077,15 @@ class LowerCluster1to1Aligner:
             full_match_ratio = total_overlap / total_pig if total_pig > 0 else 0
             
             full_data_threshold = self.full_data_best_threshold if self.full_data_best_threshold else alignment_result['best_threshold']
-            ax.set_title(f'全部數據對齊疊圖 (閾值: {full_data_threshold}um, 全部匹配率: {full_match_ratio:.1%})', 
+            ax.set_title(f'All Data Alignment Overlay (Threshold: {full_data_threshold}μm, Match Rate: {full_match_ratio:.1%})', 
                         fontsize=18, fontweight='bold')
         else:
             full_data_threshold = self.full_data_best_threshold if self.full_data_best_threshold else alignment_result['best_threshold']
-            ax.set_title(f'全部數據對齊疊圖 (閾值: {full_data_threshold}um)', 
+            ax.set_title(f'All Data Alignment Overlay (Threshold: {full_data_threshold}μm)', 
                         fontsize=18, fontweight='bold')
         
-        ax.set_xlabel('X座標 (微米)', fontsize=16)
-        ax.set_ylabel('Y座標 (微米)', fontsize=16)
+        ax.set_xlabel('X Coordinate (μm)', fontsize=16)
+        ax.set_ylabel('Y Coordinate (μm)', fontsize=16)
         ax.legend(fontsize=14)
         ax.grid(True, alpha=0.3)
         ax.set_aspect('equal')
