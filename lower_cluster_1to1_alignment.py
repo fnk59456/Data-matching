@@ -83,12 +83,16 @@ class LowerCluster1to1Aligner:
         else:
             pig_lower_mask = pig_labels == 1
         
-        # 提取下群集數據
+        # 提取上下群集數據
         self.pad_lower = pad_coords[pad_lower_mask]
         self.pig_lower = pig_coords[pig_lower_mask]
+        self.pad_upper = pad_coords[~pad_lower_mask]
+        self.pig_upper = pig_coords[~pig_lower_mask]
         
         print(f"PAD下群集: {len(self.pad_lower)}個點")
         print(f"PIG下群集: {len(self.pig_lower)}個點")
+        print(f"PAD上群集: {len(self.pad_upper)}個點")
+        print(f"PIG上群集: {len(self.pig_upper)}個點")
         
         return True
     
@@ -189,30 +193,33 @@ class LowerCluster1to1Aligner:
         print(f"PAD量化後點數: {len(rowA)}")
         print(f"PIG量化後點數: {len(rowB)}")
         
-        # 步驟6: 計算位移量（基於方框中心）
-        print("步驟6: 計算位移量（基於方框中心）")
+        # 步驟6: 分析相對位置並決定延長方式
+        print("步驟6: 分析相對位置並決定延長方式")
+        
+        # 分析相對位置關係
+        position_analysis = self.analyze_relative_positions()
+        
+        # 自動判斷延長方式
+        extension_method, reason = self.auto_determine_extension_method(position_analysis)
+        
+        # 創建延長方法字典
+        extension_methods = self.create_extension_methods()
+        
+        # 計算PAD方框中心（標準方框）
         pad_center_x = (grid_x_min_A + grid_x_min_A + pitch_x_A * 49) / 2
         pad_center_y = (grid_y_min_A + grid_y_min_A + pitch_y_A * 29) / 2
         
-        # 使用PIG的完整50x30方框範圍（從右邊長的方式）
-        # PIG數據的實際範圍
-        pig_data_x_min = self.pig_flipped[:,0].min()
-        pig_data_x_max = self.pig_flipped[:,0].max()
-        pig_data_y_min = self.pig_flipped[:,1].min()
-        pig_data_y_max = self.pig_flipped[:,1].max()
-        
-        # 計算完整的50x30方框大小（基於PAD的pitch）
-        full_box_width = pitch_x_A * 49
-        full_box_height = pitch_y_A * 29
-        
-        # PIG方框從右邊長：右邊界固定，左邊界向左延伸
-        pig_box_x_max = pig_data_x_max  # 右邊界與PIG數據的右邊界對齊
-        pig_box_x_min = pig_box_x_max - full_box_width  # 左邊界向左延伸完整寬度
-        pig_box_y_min = pig_data_y_min
-        pig_box_y_max = pig_box_y_min + full_box_height
+        # 使用選擇的延長方法計算PIG方框
+        pig_box_x_min, pig_box_x_max, pig_box_y_min, pig_box_y_max = extension_methods[extension_method](
+            self.pig_flipped, pitch_x_A, pitch_y_A, 50, 30
+        )
         
         pig_center_x = (pig_box_x_min + pig_box_x_max) / 2
         pig_center_y = (pig_box_y_min + pig_box_y_max) / 2
+        
+        print(f"使用延長方式: {extension_method}")
+        print(f"延長原因: {reason}")
+        print(f"PIG方框範圍: X[{pig_box_x_min:.1f}, {pig_box_x_max:.1f}], Y[{pig_box_y_min:.1f}, {pig_box_y_max:.1f}]")
         
         dx = pad_center_x - pig_center_x
         dy = pad_center_y - pig_center_y
@@ -327,7 +334,14 @@ class LowerCluster1to1Aligner:
             'is_hit_aligned': is_hit_aligned,
             'best_threshold': best_threshold,
             'match_ratio': match_ratio,
-            'Bxy_aligned': self.pig_aligned
+            'Bxy_aligned': self.pig_aligned,
+            'extension_method': extension_method,
+            'extension_reason': reason,
+            'position_analysis': position_analysis,
+            'pig_box_x_min': pig_box_x_min,
+            'pig_box_x_max': pig_box_x_max,
+            'pig_box_y_min': pig_box_y_min,
+            'pig_box_y_max': pig_box_y_max
         }
         
         return alignment_result
@@ -374,6 +388,345 @@ class LowerCluster1to1Aligner:
         self.full_data_best_threshold = best_threshold
         
         return best_threshold, best_match_ratio
+    
+    def analyze_relative_positions(self):
+        """分析PAD和PIG上下群集的相對位置關係"""
+        print("\n=== 分析相對位置關係 ===")
+        
+        # 分析PAD群集邊界
+        pad_upper_right = self.pad_upper[:, 0].max()
+        pad_upper_left = self.pad_upper[:, 0].min()
+        pad_lower_right = self.pad_lower[:, 0].max()
+        pad_lower_left = self.pad_lower[:, 0].min()
+        
+        # 分析PIG群集邊界
+        pig_upper_right = self.pig_upper[:, 0].max()
+        pig_upper_left = self.pig_upper[:, 0].min()
+        pig_lower_right = self.pig_lower[:, 0].max()
+        pig_lower_left = self.pig_lower[:, 0].min()
+        
+        print(f"PAD上群集範圍: X[{pad_upper_left:.1f}, {pad_upper_right:.1f}]")
+        print(f"PAD下群集範圍: X[{pad_lower_left:.1f}, {pad_lower_right:.1f}]")
+        print(f"PIG上群集範圍: X[{pig_upper_left:.1f}, {pig_upper_right:.1f}]")
+        print(f"PIG下群集範圍: X[{pig_lower_left:.1f}, {pig_lower_right:.1f}]")
+        
+        # 計算右端和左端的差距
+        right_gap_upper = abs(pad_upper_right - pig_upper_right)
+        right_gap_lower = abs(pad_lower_right - pig_lower_right)
+        left_gap_upper = abs(pad_upper_left - pig_upper_left)
+        left_gap_lower = abs(pad_lower_left - pig_lower_left)
+        
+        print(f"右端差距 - 上群集: {right_gap_upper:.1f}, 下群集: {right_gap_lower:.1f}")
+        print(f"左端差距 - 上群集: {left_gap_upper:.1f}, 下群集: {left_gap_lower:.1f}")
+        
+        # 計算差距的相似性
+        right_gap_similarity = abs(right_gap_upper - right_gap_lower)
+        left_gap_similarity = abs(left_gap_upper - left_gap_lower)
+        
+        print(f"右端差距相似性: {right_gap_similarity:.1f}")
+        print(f"左端差距相似性: {left_gap_similarity:.1f}")
+        
+        return {
+            'pad_upper_right': pad_upper_right,
+            'pad_upper_left': pad_upper_left,
+            'pad_lower_right': pad_lower_right,
+            'pad_lower_left': pad_lower_left,
+            'pig_upper_right': pig_upper_right,
+            'pig_upper_left': pig_upper_left,
+            'pig_lower_right': pig_lower_right,
+            'pig_lower_left': pig_lower_left,
+            'right_gap_upper': right_gap_upper,
+            'right_gap_lower': right_gap_lower,
+            'left_gap_upper': left_gap_upper,
+            'left_gap_lower': left_gap_lower,
+            'right_gap_similarity': right_gap_similarity,
+            'left_gap_similarity': left_gap_similarity
+        }
+    
+    def auto_determine_extension_method(self, position_analysis):
+        """基於相對位置分析自動判斷延長方式"""
+        print("\n=== 自動判斷延長方式 ===")
+        
+        right_gap_similarity = position_analysis['right_gap_similarity']
+        left_gap_similarity = position_analysis['left_gap_similarity']
+        
+        # 判斷邏輯：選擇差距更相似的一端
+        if right_gap_similarity < left_gap_similarity:
+            method = "extend_from_right"
+            reason = f"右端差距更相似 (相似性: {right_gap_similarity:.1f} < {left_gap_similarity:.1f})"
+        else:
+            method = "extend_from_left"
+            reason = f"左端差距更相似 (相似性: {left_gap_similarity:.1f} < {right_gap_similarity:.1f})"
+        
+        print(f"自動判斷結果: {method}")
+        print(f"判斷原因: {reason}")
+        
+        return method, reason
+    
+    def create_extension_methods(self):
+        """創建不同的方框延長方法"""
+        methods = {
+            "extend_from_right": self.extend_from_right,
+            "extend_from_left": self.extend_from_left,
+            "extend_from_center": self.extend_from_center
+        }
+        return methods
+    
+    def extend_from_right(self, coords, pitch_x, pitch_y, target_cols=50, target_rows=30):
+        """從右邊延長方框"""
+        x_min, x_max = coords[:, 0].min(), coords[:, 0].max()
+        y_min, y_max = coords[:, 1].min(), coords[:, 1].max()
+        
+        # 計算完整方框大小
+        full_width = pitch_x * (target_cols - 1)
+        full_height = pitch_y * (target_rows - 1)
+        
+        # 從右邊延長：右邊界固定，左邊界向左延伸
+        box_x_max = x_max
+        box_x_min = box_x_max - full_width
+        box_y_min = y_min
+        box_y_max = box_y_min + full_height
+        
+        return box_x_min, box_x_max, box_y_min, box_y_max
+    
+    def extend_from_left(self, coords, pitch_x, pitch_y, target_cols=50, target_rows=30):
+        """從左邊延長方框"""
+        x_min, x_max = coords[:, 0].min(), coords[:, 0].max()
+        y_min, y_max = coords[:, 1].min(), coords[:, 1].max()
+        
+        # 計算完整方框大小
+        full_width = pitch_x * (target_cols - 1)
+        full_height = pitch_y * (target_rows - 1)
+        
+        # 從左邊延長：左邊界固定，右邊界向右延伸
+        box_x_min = x_min
+        box_x_max = box_x_min + full_width
+        box_y_min = y_min
+        box_y_max = box_y_min + full_height
+        
+        return box_x_min, box_x_max, box_y_min, box_y_max
+    
+    def extend_from_center(self, coords, pitch_x, pitch_y, target_cols=50, target_rows=30):
+        """從中心延長方框"""
+        x_min, x_max = coords[:, 0].min(), coords[:, 0].max()
+        y_min, y_max = coords[:, 1].min(), coords[:, 1].max()
+        
+        # 計算完整方框大小
+        full_width = pitch_x * (target_cols - 1)
+        full_height = pitch_y * (target_rows - 1)
+        
+        # 從中心延長：以數據中心為基準向兩側延伸
+        center_x = (x_min + x_max) / 2
+        center_y = (y_min + y_max) / 2
+        
+        box_x_min = center_x - full_width / 2
+        box_x_max = center_x + full_width / 2
+        box_y_min = center_y - full_height / 2
+        box_y_max = center_y + full_height / 2
+        
+        return box_x_min, box_x_max, box_y_min, box_y_max
+    
+    def visualize_extension_options(self, alignment_result, save_path="extension_options_comparison.png"):
+        """視覺化不同延長選項的比較"""
+        print("\n=== 生成延長選項比較視覺化 ===")
+        
+        fig, axes = plt.subplots(2, 2, figsize=(16, 12))
+        fig.suptitle('不同延長方式比較', fontsize=16)
+        
+        # 獲取基本參數
+        pitch_x_A = alignment_result['pitch_x_A']
+        pitch_y_A = alignment_result['pitch_y_A']
+        position_analysis = alignment_result['position_analysis']
+        
+        # 延長方法
+        extension_methods = self.create_extension_methods()
+        
+        # 繪製每種延長方式
+        methods = ['extend_from_right', 'extend_from_left', 'extend_from_center']
+        titles = ['從右邊延長', '從左邊延長', '從中心延長']
+        colors = ['blue', 'green', 'orange']
+        
+        for i, (method, title, color) in enumerate(zip(methods, titles, colors)):
+            ax = axes[i//2, i%2] if i < 3 else axes[1, 1]
+            
+            # 繪製PAD數據（紅色）
+            ax.scatter(self.pad_flipped[:, 0], self.pad_flipped[:, 1], 
+                      c='red', s=20, alpha=0.6, label='PAD翻轉後')
+            
+            # 繪製PIG數據（藍色）
+            ax.scatter(self.pig_flipped[:, 0], self.pig_flipped[:, 1], 
+                      c='blue', s=20, alpha=0.6, label='PIG翻轉後')
+            
+            # 計算PAD方框（紅色虛線）
+            pad_box_x_min = alignment_result['grid_x_min_A']
+            pad_box_x_max = pad_box_x_min + pitch_x_A * 49
+            pad_box_y_min = alignment_result['grid_y_min_A']
+            pad_box_y_max = pad_box_y_min + pitch_y_A * 29
+            
+            ax.plot([pad_box_x_min, pad_box_x_max, pad_box_x_max, pad_box_x_min, pad_box_x_min],
+                   [pad_box_y_min, pad_box_y_min, pad_box_y_max, pad_box_y_max, pad_box_y_min],
+                   'r--', linewidth=2, alpha=0.8, label='PAD 50x30網格邊界')
+            
+            # 計算PIG方框（使用指定延長方式）
+            pig_box_x_min, pig_box_x_max, pig_box_y_min, pig_box_y_max = extension_methods[method](
+                self.pig_flipped, pitch_x_A, pitch_y_A, 50, 30
+            )
+            
+            ax.plot([pig_box_x_min, pig_box_x_max, pig_box_x_max, pig_box_x_min, pig_box_x_min],
+                   [pig_box_y_min, pig_box_y_min, pig_box_y_max, pig_box_y_max, pig_box_y_min],
+                   color=color, linestyle='--', linewidth=2, alpha=0.8, 
+                   label=f'PIG {title} 50x30網格邊界')
+            
+            # 計算中心點
+            pad_center_x = (pad_box_x_min + pad_box_x_max) / 2
+            pad_center_y = (pad_box_y_min + pad_box_y_max) / 2
+            pig_center_x = (pig_box_x_min + pig_box_x_max) / 2
+            pig_center_y = (pig_box_y_min + pig_box_y_max) / 2
+            
+            # 繪製中心點
+            ax.scatter(pad_center_x, pad_center_y, c='red', s=100, marker='x', linewidth=3, label='PAD中心')
+            ax.scatter(pig_center_x, pig_center_y, c=color, s=100, marker='x', linewidth=3, label='PIG中心')
+            
+            # 繪製中心點連線
+            ax.plot([pad_center_x, pig_center_x], [pad_center_y, pig_center_y], 
+                   'k-', linewidth=2, alpha=0.7, label='中心連線')
+            
+            # 計算位移量
+            dx = pad_center_x - pig_center_x
+            dy = pad_center_y - pig_center_y
+            distance = np.sqrt(dx**2 + dy**2)
+            
+            ax.set_title(f'{title}\n位移: dx={dx:.1f}, dy={dy:.1f}, 距離={distance:.1f}')
+            ax.set_xlabel('X座標')
+            ax.set_ylabel('Y座標')
+            ax.legend()
+            ax.grid(True, alpha=0.3)
+            ax.set_aspect('equal')
+        
+        # 第四個子圖：顯示相對位置分析
+        ax4 = axes[1, 1]
+        ax4.text(0.1, 0.9, '相對位置分析結果', fontsize=14, fontweight='bold', transform=ax4.transAxes)
+        ax4.text(0.1, 0.8, f'右端差距相似性: {position_analysis["right_gap_similarity"]:.1f}', 
+                fontsize=12, transform=ax4.transAxes)
+        ax4.text(0.1, 0.7, f'左端差距相似性: {position_analysis["left_gap_similarity"]:.1f}', 
+                fontsize=12, transform=ax4.transAxes)
+        ax4.text(0.1, 0.6, f'選擇的延長方式: {alignment_result["extension_method"]}', 
+                fontsize=12, fontweight='bold', transform=ax4.transAxes)
+        ax4.text(0.1, 0.5, f'選擇原因: {alignment_result["extension_reason"]}', 
+                fontsize=10, transform=ax4.transAxes)
+        ax4.text(0.1, 0.3, 'PAD上群集範圍:', fontsize=12, fontweight='bold', transform=ax4.transAxes)
+        ax4.text(0.1, 0.25, f'X[{position_analysis["pad_upper_left"]:.1f}, {position_analysis["pad_upper_right"]:.1f}]', 
+                fontsize=10, transform=ax4.transAxes)
+        ax4.text(0.1, 0.2, 'PAD下群集範圍:', fontsize=12, fontweight='bold', transform=ax4.transAxes)
+        ax4.text(0.1, 0.15, f'X[{position_analysis["pad_lower_left"]:.1f}, {position_analysis["pad_lower_right"]:.1f}]', 
+                fontsize=10, transform=ax4.transAxes)
+        ax4.text(0.1, 0.1, 'PIG上群集範圍:', fontsize=12, fontweight='bold', transform=ax4.transAxes)
+        ax4.text(0.1, 0.05, f'X[{position_analysis["pig_upper_left"]:.1f}, {position_analysis["pig_upper_right"]:.1f}]', 
+                fontsize=10, transform=ax4.transAxes)
+        ax4.set_xlim(0, 1)
+        ax4.set_ylim(0, 1)
+        ax4.axis('off')
+        
+        plt.tight_layout()
+        plt.savefig(save_path, dpi=300, bbox_inches='tight')
+        print(f"延長選項比較視覺化已保存: {save_path}")
+        plt.show()
+    
+    def interactive_extension_selection(self, alignment_result):
+        """提供使用者確認和修改延長方式的選項"""
+        print("\n=== 使用者延長方式選擇 ===")
+        
+        # 顯示自動判斷結果
+        auto_method = alignment_result['extension_method']
+        reason = alignment_result['extension_reason']
+        
+        print(f"自動判斷結果: {auto_method}")
+        print(f"判斷原因: {reason}")
+        
+        # 顯示延長選項比較
+        self.visualize_extension_options(alignment_result)
+        
+        # 提供使用者選擇
+        print("\n請選擇延長方式:")
+        print("1. 接受自動判斷 (y)")
+        print("2. 從右邊延長 (right)")
+        print("3. 從左邊延長 (left)")
+        print("4. 從中心延長 (center)")
+        
+        while True:
+            try:
+                user_choice = input("請輸入選擇 (y/right/left/center): ").lower().strip()
+                
+                if user_choice in ['y', 'yes', '']:
+                    selected_method = auto_method
+                    print(f"使用自動判斷結果: {selected_method}")
+                    break
+                elif user_choice in ['right', 'r']:
+                    selected_method = "extend_from_right"
+                    print("選擇從右邊延長")
+                    break
+                elif user_choice in ['left', 'l']:
+                    selected_method = "extend_from_left"
+                    print("選擇從左邊延長")
+                    break
+                elif user_choice in ['center', 'c']:
+                    selected_method = "extend_from_center"
+                    print("選擇從中心延長")
+                    break
+                else:
+                    print("無效選擇，請重新輸入")
+            except KeyboardInterrupt:
+                print("\n使用預設的自動判斷結果")
+                selected_method = auto_method
+                break
+        
+        return selected_method
+    
+    def recalculate_alignment_with_method(self, alignment_result, selected_method):
+        """使用選擇的延長方式重新計算對齊"""
+        print(f"\n=== 使用 {selected_method} 重新計算對齊 ===")
+        
+        # 獲取基本參數
+        pitch_x_A = alignment_result['pitch_x_A']
+        pitch_y_A = alignment_result['pitch_y_A']
+        
+        # 計算PAD方框中心（標準方框）
+        pad_center_x = (alignment_result['grid_x_min_A'] + alignment_result['grid_x_min_A'] + pitch_x_A * 49) / 2
+        pad_center_y = (alignment_result['grid_y_min_A'] + alignment_result['grid_y_min_A'] + pitch_y_A * 29) / 2
+        
+        # 使用選擇的延長方法計算PIG方框
+        extension_methods = self.create_extension_methods()
+        pig_box_x_min, pig_box_x_max, pig_box_y_min, pig_box_y_max = extension_methods[selected_method](
+            self.pig_flipped, pitch_x_A, pitch_y_A, 50, 30
+        )
+        
+        pig_center_x = (pig_box_x_min + pig_box_x_max) / 2
+        pig_center_y = (pig_box_y_min + pig_box_y_max) / 2
+        
+        # 計算新的位移量
+        dx = pad_center_x - pig_center_x
+        dy = pad_center_y - pig_center_y
+        
+        print(f"PAD方框中心: ({pad_center_x:.1f}, {pad_center_y:.1f})")
+        print(f"PIG方框中心: ({pig_center_x:.1f}, {pig_center_y:.1f})")
+        print(f"新位移量: dx={dx:.1f}, dy={dy:.1f}")
+        
+        # 應用新位移到PIG數據
+        self.pig_aligned = self.pig_flipped.copy().astype(np.float64)
+        self.pig_aligned[:, 0] += dx
+        self.pig_aligned[:, 1] += dy
+        
+        # 更新對齊結果
+        alignment_result['dx'] = dx
+        alignment_result['dy'] = dy
+        alignment_result['extension_method'] = selected_method
+        alignment_result['pig_box_x_min'] = pig_box_x_min
+        alignment_result['pig_box_x_max'] = pig_box_x_max
+        alignment_result['pig_box_y_min'] = pig_box_y_min
+        alignment_result['pig_box_y_max'] = pig_box_y_max
+        alignment_result['Bxy_aligned'] = self.pig_aligned
+        
+        return alignment_result
     
     def visualize_alignment(self, alignment_result, save_path="lower_cluster_1to1_alignment.png"):
         """視覺化對齊結果"""
@@ -742,6 +1095,13 @@ class LowerCluster1to1Aligner:
         alignment_result = self.perform_1to1_alignment()
         if alignment_result is None:
             return None
+        
+        # 使用者確認延長方式
+        selected_method = self.interactive_extension_selection(alignment_result)
+        
+        # 如果使用者選擇了不同的方法，重新計算對齊
+        if selected_method != alignment_result['extension_method']:
+            alignment_result = self.recalculate_alignment_with_method(alignment_result, selected_method)
         
         # 計算全部數據的最佳閾值
         self.calculate_full_data_threshold(alignment_result)
