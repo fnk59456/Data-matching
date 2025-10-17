@@ -12,8 +12,8 @@ from scipy.spatial import cKDTree
 # ======== 可調參數 ========
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DATA_DIR = os.path.join(BASE_DIR, "data")
-PAD_CSV  = os.path.join(DATA_DIR, "roi_pad.csv")
-PIG_CSV  = os.path.join(DATA_DIR, "roi_pig.csv")
+PAD_CSV  = os.path.join(DATA_DIR, "summary_pad.csv")
+PIG_CSV  = os.path.join(DATA_DIR, "summary_pig.csv")
 OUT_DIR  = os.path.join(BASE_DIR, "out_gui_align_split")
 
 INVERT_Y       = True      # 影像座標：Y 向下

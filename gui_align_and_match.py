@@ -40,6 +40,7 @@ PIG = pig_df[["ROI_X","ROI_Y"]].to_numpy(float)
 # -------- 狀態 --------
 offset        = np.array([0.0, 0.0])   # PIG 平移
 flip_x        = False                  # 是否水平翻轉
+flip_y        = False                  # 是否垂直翻轉
 pad_pick      = None                   # 已選的 PAD 座標
 pig_pick_idx  = None                   # 已選 PIG 的「原始索引」(很重要！)
 thresh        = DEFAULT_THRESH
@@ -114,13 +115,14 @@ sep2 = ax_ctrl.axhline(y=0.61, xmin=0.1, xmax=0.9, color='gray', alpha=0.5, line
 
 # 按鈕組 - 變換控制
 btn_flipx   = Button(add_box(ax_ctrl, 0.34), "HORIZONTAL FLIP", color='lightyellow')
-btn_fit     = Button(add_box(ax_ctrl, 0.26), "FIT VIEW", color='lightgray')
+btn_flipy   = Button(add_box(ax_ctrl, 0.30), "VERTICAL FLIP", color='lightpink')
+btn_fit     = Button(add_box(ax_ctrl, 0.22), "FIT VIEW", color='lightgray')
 
 # 分隔線3
-sep3 = ax_ctrl.axhline(y=0.49, xmin=0.1, xmax=0.9, color='gray', alpha=0.5, linewidth=0.8)
+sep3 = ax_ctrl.axhline(y=0.45, xmin=0.1, xmax=0.9, color='gray', alpha=0.5, linewidth=0.8)
 
 # 按鈕組 - 顯示控制
-btn_toggle_orig = Button(add_box(ax_ctrl, 0.18), "SHOW/HIDE ORIG", color='lightcyan')
+btn_toggle_orig = Button(add_box(ax_ctrl, 0.14), "SHOW/HIDE ORIG", color='lightcyan')
 
 # 將資訊文字置中，增強視覺效果，調整位置避免與標題重疊
 info_text = fig.text(0.5, 0.92, "", fontsize=11, ha='center', fontweight='bold', 
@@ -137,13 +139,12 @@ def on_resize(event):
 def do_fit_view(event=None):
     axes_fit_points(ax_pad, PAD, margin=0.06, invert_y=INVERT_Y)
     # 右邊用目前的 base/aligned 聯集
-    base = apply_flip_x(PIG) if flip_x else PIG
+    base = apply_flip(PIG, flip_x=flip_x, flip_y=flip_y)
     union = np.vstack([base, base + offset]) if len(base) else base
     axes_fit_points(ax_pig, union, margin=0.06, invert_y=INVERT_Y)
     if pig_pick_idx is not None:
         pt = PIG[pig_pick_idx:pig_pick_idx+1]
-        if flip_x:
-            pt = apply_flip_x(pt)
+        pt = apply_flip(pt, flip_x=flip_x, flip_y=flip_y)
         pt = pt + offset
         ensure_point_visible(ax_pig, pt.ravel(), pad_ratio=0.08, invert_y=INVERT_Y)
     fig.canvas.draw_idle()
@@ -151,12 +152,23 @@ def do_fit_view(event=None):
 def pad_center_x():
     return float(np.mean(PAD[:,0]))
 
-def apply_flip_x(points):
-    """以 PAD 的 X 中心為鏡像軸水平翻轉 points（真正用於計算/顯示/輸出）"""
-    cx = float(np.mean(PAD[:, 0]))
+def apply_flip(points, flip_x=False, flip_y=False):
+    """以 PAD 的中心為鏡像軸翻轉 points（真正用於計算/顯示/輸出）"""
     out = points.copy()
-    out[:, 0] = 2 * cx - out[:, 0]
+    
+    if flip_x:
+        cx = float(np.mean(PAD[:, 0]))
+        out[:, 0] = 2 * cx - out[:, 0]
+    
+    if flip_y:
+        cy = float(np.mean(PAD[:, 1]))
+        out[:, 1] = 2 * cy - out[:, 1]
+    
     return out
+
+def apply_flip_x(points):
+    """向後兼容的水平翻轉函數"""
+    return apply_flip(points, flip_x=True, flip_y=False)
 
 def nearest_point(points, xy):
     d2 = np.sum((points - xy)**2, axis=1)
@@ -164,7 +176,7 @@ def nearest_point(points, xy):
     return idx
 
 def update_info():
-    msg = f"offset = ({offset[0]:.1f}, {offset[1]:.1f}) | threshold = {thresh:.1f} | FlipX = {flip_x}"
+    msg = f"offset = ({offset[0]:.1f}, {offset[1]:.1f}) | threshold = {thresh:.1f} | FlipX = {flip_x} | FlipY = {flip_y}"
     if matches is not None:
         hit = int((matches['dist'] <= thresh).sum())
         msg += f" | hit = {hit}/{len(PIG)}"
@@ -175,7 +187,7 @@ def recompute_aligned_cloud():
     global PIG_aligned
 
     # 1) 計算 base 與對齊點雲
-    base = apply_flip_x(PIG) if flip_x else PIG
+    base = apply_flip(PIG, flip_x=flip_x, flip_y=flip_y)
     PIG_aligned = base + offset
 
     # 2) 更新散點
@@ -190,8 +202,7 @@ def recompute_aligned_cloud():
     # 4) 若有選到對點，確保該點可見（會在現有視窗內做小幅擴張）
     if pig_pick_idx is not None:
         pt = PIG[pig_pick_idx:pig_pick_idx+1]
-        if flip_x:
-            pt = apply_flip_x(pt)
+        pt = apply_flip(pt, flip_x=flip_x, flip_y=flip_y)
         pt = pt + offset
         ensure_point_visible(ax_pig, pt.ravel(), pad_ratio=0.08, invert_y=INVERT_Y)
 
@@ -213,7 +224,7 @@ def keep_pair_aligned_after_flip():
         recompute_aligned_cloud()
         return
     pig_orig = PIG[pig_pick_idx : pig_pick_idx + 1]       # (1,2)
-    pig_after = apply_flip_x(pig_orig) if flip_x else pig_orig
+    pig_after = apply_flip(pig_orig, flip_x=flip_x, flip_y=flip_y)
     offset[:] = pad_pick - pig_after.ravel()              # 讓 pig_after + offset == pad_pick
     recompute_aligned_cloud()
 
@@ -228,8 +239,7 @@ def refresh_selected_pig_marker():
         sel_pig_disp.set_offsets(np.empty((0, 2)))
         return
     pt = PIG[pig_pick_idx : pig_pick_idx + 1]
-    if flip_x:
-        pt = apply_flip_x(pt)
+    pt = apply_flip(pt, flip_x=flip_x, flip_y=flip_y)
     pt = pt + offset
     sel_pig_disp.set_offsets(pt)
 
@@ -254,17 +264,14 @@ def on_click(event):
             return
         # 在「目前顯示的 PIG（已 flip+offset）」上找最近點，但要回推到原始索引
         # 先組出目前顯示的 PIG
-        disp = PIG
-        if flip_x:
-            disp = apply_flip_x(disp)
+        disp = apply_flip(PIG, flip_x=flip_x, flip_y=flip_y)
         disp = disp + offset
         idx = nearest_point(disp, xy)
         pig_pick_idx = idx
 
         # 讓這顆（套用 flip 後）對齊 PAD
         base = PIG[pig_pick_idx:pig_pick_idx+1]
-        if flip_x:
-            base = apply_flip_x(base)
+        base = apply_flip(base, flip_x=flip_x, flip_y=flip_y)
         offset[:] = pad_pick - base.ravel()
 
         recompute_aligned_cloud()
@@ -312,9 +319,10 @@ def do_match(event=None):
     update_info(); fig.canvas.draw_idle()
 
 def do_reset(event=None):
-    global offset, flip_x, pad_pick, pig_pick_idx, matches
+    global offset, flip_x, flip_y, pad_pick, pig_pick_idx, matches
     offset[:] = 0.0
     flip_x = False
+    flip_y = False
     pad_pick = None
     pig_pick_idx = None
     matches = None
@@ -344,7 +352,7 @@ def do_save(event=None):
         print("尚未比對（請先 MATCH）")
         return
     out = pig_df.copy()
-    base = apply_flip_x(PIG) if flip_x else PIG
+    base = apply_flip(PIG, flip_x=flip_x, flip_y=flip_y)
     out["PIG_X"] = PIG[:, 0]
     out["PIG_Y"] = PIG[:, 1]
     out["PIG_X_flip"] = base[:, 0]                 # 翻轉後（若未 flip 則等於原始）
@@ -365,6 +373,9 @@ def do_save(event=None):
     
     # 生成包含所有數據的合併文件
     create_merged_all_data(out, matches)
+    
+    # 生成右側圖聯集數據
+    create_merged_union_data(out, matches)
 
 def create_merged_hit_data(pig_mapping_df, matches):
     """
@@ -608,9 +619,167 @@ def create_merged_all_data(pig_mapping_df, matches):
     
     return all_merged_data
 
+def create_merged_union_data(pig_mapping_df, matches):
+    """
+    創建右側圖聯集數據，包含所有顯示在右側圖的點
+    """
+    print("\n=== 生成右側圖聯集數據 ===")
+    
+    # 獲取匹配信息
+    hit_mask = matches["is_hit"]
+    hit_pig_indices = np.where(hit_mask)[0]
+    miss_pig_indices = np.where(~hit_mask)[0]
+    hit_pad_indices = set(matches["pad_index"][hit_mask])
+    all_pad_indices = set(range(len(PAD)))
+    miss_pad_indices = list(all_pad_indices - hit_pad_indices)
+    
+    print(f"匹配的PIG點: {len(hit_pig_indices)}")
+    print(f"未匹配的PIG點: {len(miss_pig_indices)}")
+    print(f"未匹配的PAD點: {len(miss_pad_indices)}")
+    
+    # 收集所有右側圖的點數據
+    union_data = []
+    
+    # 1. 綠色點：匹配的PIG點
+    for i, pig_idx in enumerate(hit_pig_indices):
+        pad_idx = matches["pad_index"][pig_idx]
+        
+        # 獲取PIG數據（使用對齊後的座標）
+        pig_data = pig_df.iloc[pig_idx].copy()
+        pad_data = pad_df.iloc[pad_idx].copy()
+        
+        # 創建合併行
+        row = {}
+        
+        # 基本資訊（使用PAD座標系）
+        row['Filename'] = pig_data['Filename']
+        row['ROI_X'] = PIG_aligned[pig_idx, 0]  # 對齊後的PIG座標（PAD座標系）
+        row['ROI_Y'] = PIG_aligned[pig_idx, 1]
+        
+        # PIG的size和AI分類數據
+        for col in pig_data.index:
+            if col not in ['Filename', 'ROI_X', 'ROI_Y']:
+                row[col] = pig_data[col]
+        
+        # PAD的AI分類數據（重複欄位加前綴）
+        for col in pad_data.index:
+            if col not in ['Filename', 'ROI_X', 'ROI_Y']:
+                if col in pig_data.index:
+                    row[f'PAD_{col}'] = pad_data[col]
+                else:
+                    row[col] = pad_data[col]
+        
+        # 點狀態
+        row['point_status'] = 'hit'
+        
+        union_data.append(row)
+    
+    # 2. 橘色點：未匹配的PIG點
+    for pig_idx in miss_pig_indices:
+        pig_data = pig_df.iloc[pig_idx].copy()
+        
+        # 創建行
+        row = {}
+        
+        # 基本資訊（使用PAD座標系）
+        row['Filename'] = pig_data['Filename']
+        row['ROI_X'] = PIG_aligned[pig_idx, 0]  # 對齊後的PIG座標（PAD座標系）
+        row['ROI_Y'] = PIG_aligned[pig_idx, 1]
+        
+        # PIG的size和AI分類數據
+        for col in pig_data.index:
+            if col not in ['Filename', 'ROI_X', 'ROI_Y']:
+                row[col] = pig_data[col]
+        
+        # PAD相關欄位填"-"
+        for col in pad_df.columns:
+            if col not in ['Filename', 'ROI_X', 'ROI_Y']:
+                if col in pig_df.columns:
+                    row[f'PAD_{col}'] = "-"
+                else:
+                    row[col] = "-"
+        
+        # 點狀態
+        row['point_status'] = 'Only PIG'
+        
+        union_data.append(row)
+    
+    # 3. 藍色點：未匹配的PAD點
+    for pad_idx in miss_pad_indices:
+        pad_data = pad_df.iloc[pad_idx].copy()
+        
+        # 創建行
+        row = {}
+        
+        # 基本資訊（使用PAD座標系）
+        row['Filename'] = pad_data['Filename']
+        row['ROI_X'] = PAD[pad_idx, 0]  # PAD原始座標
+        row['ROI_Y'] = PAD[pad_idx, 1]
+        
+        # PIG相關欄位填"-"
+        for col in pig_df.columns:
+            if col not in ['Filename', 'ROI_X', 'ROI_Y']:
+                if col in pad_df.columns:
+                    row[f'PIG_{col}'] = "-"
+                else:
+                    row[col] = "-"
+        
+        # PAD的size和AI分類數據
+        for col in pad_data.index:
+            if col not in ['Filename', 'ROI_X', 'ROI_Y']:
+                if col in pig_df.columns:
+                    row[f'PAD_{col}'] = pad_data[col]
+                else:
+                    row[col] = pad_data[col]
+        
+        # 點狀態
+        row['point_status'] = 'Only PAD'
+        
+        union_data.append(row)
+    
+    # 轉換為DataFrame
+    union_df = pd.DataFrame(union_data)
+    
+    # 重新排列欄位順序：基本資訊在前，AI分類在後，點狀態在最後
+    basic_info_cols = ['Filename', 'ROI_X', 'ROI_Y']
+    size_cols = ['width', 'height', 'angle']
+    
+    # 只包含實際存在的size欄位
+    existing_size_cols = [col for col in size_cols if col in union_df.columns]
+    ai_cols = [col for col in union_df.columns if col not in basic_info_cols + size_cols + ['point_status']]
+    
+    new_columns = basic_info_cols + existing_size_cols + ai_cols + ['point_status']
+    union_df = union_df[new_columns]
+    
+    # 保存聯集數據
+    union_csv = os.path.join(OUT_DIR, "merged_union.csv")
+    union_df.to_csv(union_csv, index=False, encoding="utf-8-sig")
+    
+    print(f"[輸出] 右側圖聯集數據: {union_csv}")
+    print(f"聯集數據包含 {len(union_df)} 行，{len(union_df.columns)} 欄位")
+    
+    # 顯示統計信息
+    print(f"\n=== 聯集數據統計 ===")
+    print(f"總點數: {len(union_df)}")
+    print(f"匹配點 (hit): {len(union_df[union_df['point_status'] == 'hit'])}")
+    print(f"僅PIG點 (Only PIG): {len(union_df[union_df['point_status'] == 'Only PIG'])}")
+    print(f"僅PAD點 (Only PAD): {len(union_df[union_df['point_status'] == 'Only PAD'])}")
+    
+    return union_df
+
 def toggle_flipx(event=None):
     global flip_x
     flip_x = not flip_x
+    keep_pair_aligned_after_flip()
+    refresh_selected_pig_marker()
+    clear_match_layer()
+    update_info()
+    update_original_visibility()   # 新增：切換後也依規則顯示/隱藏
+    fig.canvas.draw_idle()
+
+def toggle_flipy(event=None):
+    global flip_y
+    flip_y = not flip_y
     keep_pair_aligned_after_flip()
     refresh_selected_pig_marker()
     clear_match_layer()
@@ -707,6 +876,7 @@ btn_match.on_clicked(do_match)
 btn_reset.on_clicked(do_reset)
 btn_save.on_clicked(do_save)
 btn_flipx.on_clicked(toggle_flipx)
+btn_flipy.on_clicked(toggle_flipy)
 btn_toggle_orig.on_clicked(on_toggle_original)
 btn_fit.on_clicked(do_fit_view)
 
