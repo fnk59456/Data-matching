@@ -3,3 +3,15 @@ env/
 out/
 out_gui_align_split/
 out_auto_align/
+sc_output/
+sc_input/
+defect_output/
+*.csv
+*.json
+*.png
+*.jpg
+*.jpeg
+*.gif
+*.bmp
+*.tiff
+*.webp

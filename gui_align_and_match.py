@@ -12,8 +12,8 @@ from scipy.spatial import cKDTree
 # ======== 可調參數 ========
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DATA_DIR = os.path.join(BASE_DIR, "data")
-PAD_CSV  = os.path.join(DATA_DIR, "PAD.csv")
-PIG_CSV  = os.path.join(DATA_DIR, "PIG.csv")
+PAD_CSV  = os.path.join(DATA_DIR, "roi_pad.csv")
+PIG_CSV  = os.path.join(DATA_DIR, "roi_pig.csv")
 OUT_DIR  = os.path.join(BASE_DIR, "out_gui_align_split")
 
 INVERT_Y       = True      # 影像座標：Y 向下
@@ -77,6 +77,7 @@ sc_pig          = ax_pig.scatter(PIG[:,0], PIG[:,1], s=POINT_SIZE, c="tab:blue",
 sc_pig_aligned  = ax_pig.scatter([], [], s=POINT_SIZE, c="purple", alpha=0.9, label="PIG_aligned")
 sc_hits         = ax_pig.scatter([], [], s=POINT_SIZE+8, facecolors="none", edgecolors="#00cc66", linewidths=1.3, label="hit")
 sc_miss         = ax_pig.scatter([], [], s=POINT_SIZE+8, facecolors="none", edgecolors="#ff7f0e", linewidths=1.3, label="miss")
+sc_pad_on_pig   = ax_pig.scatter([], [], s=POINT_SIZE, c="tab:blue", alpha=ALPHA, label="PAD")
 sel_pig_disp    = ax_pig.scatter([], [], s=80, c="cyan", edgecolors="black", linewidths=1.0, zorder=5, label="selected PIG")
 # 將圖例移到視窗外，調整位置
 ax_pig.legend(bbox_to_anchor=(1.02, 1), loc='upper left', fontsize=10, frameon=True, fancybox=True, shadow=True)
@@ -219,6 +220,7 @@ def keep_pair_aligned_after_flip():
 def clear_match_layer():
     sc_hits.set_offsets(np.empty((0,2)))
     sc_miss.set_offsets(np.empty((0,2)))
+    sc_pad_on_pig.set_offsets(np.empty((0,2)))
 
 def refresh_selected_pig_marker():
     """右圖高亮當前選到的 PIG（以當前 flip / offset 轉成顯示座標之後標記）"""
@@ -286,9 +288,27 @@ def do_match(event=None):
     tree = cKDTree(PAD)
     dist, idx = tree.query(PIG_aligned, k=1)
     is_hit = dist <= thresh
-    sc_hits.set_offsets(PIG_aligned[is_hit])
-    sc_miss.set_offsets(PIG_aligned[~is_hit])
+    
+    # 先創建matches
     matches = {"pad_index": idx, "dist": dist, "is_hit": is_hit}
+    
+    # 在右邊顯示所有點，用不同顏色區分
+    # 1. 匹配的PIG點（綠色實心）
+    hit_pig_points = PIG_aligned[is_hit]
+    sc_hits.set_offsets(hit_pig_points)
+    
+    # 2. 未匹配的PIG點（橘色實心）
+    miss_pig_points = PIG_aligned[~is_hit]
+    sc_miss.set_offsets(miss_pig_points)
+    
+    # 3. 未匹配的PAD點（藍色）- 在PIG座標系中顯示
+    # 找出所有PAD點中，沒有被任何PIG點匹配到的點
+    hit_pad_indices = set(matches["pad_index"][is_hit])  # 被匹配的PAD點索引
+    all_pad_indices = set(range(len(PAD)))  # 所有PAD點索引
+    miss_pad_indices = list(all_pad_indices - hit_pad_indices)  # 未匹配的PAD點索引
+    miss_pad_points = PAD[miss_pad_indices]
+    sc_pad_on_pig.set_offsets(miss_pad_points)
+    
     update_info(); fig.canvas.draw_idle()
 
 def do_reset(event=None):
@@ -339,6 +359,254 @@ def do_save(event=None):
     out_csv = os.path.join(OUT_DIR, "PIG_to_PAD_gui_mapping_split.csv")
     out.to_csv(out_csv, index=False, encoding="utf-8-sig")
     print(f"[輸出] {out_csv}")
+    
+    # 生成合併的hit數據
+    create_merged_hit_data(out, matches)
+    
+    # 生成包含所有數據的合併文件
+    create_merged_all_data(out, matches)
+
+def create_merged_hit_data(pig_mapping_df, matches):
+    """
+    創建合併的hit數據，將PAD和PIG中成功匹配的點合併在一起
+    只保留原始數據，不包含映射內容
+    """
+    print("\n=== 生成合併的hit數據 ===")
+    
+    # 獲取hit的PIG點索引
+    hit_mask = matches["is_hit"]
+    hit_pig_indices = np.where(hit_mask)[0]
+    hit_pad_indices = matches["pad_index"][hit_mask]
+    
+    print(f"命中點數量: {len(hit_pig_indices)}")
+    
+    if len(hit_pig_indices) == 0:
+        print("沒有命中點，無法生成合併數據")
+        return
+    
+    # 修正：使用正確的索引方式
+    # hit_pig_indices 是PIG在原始數據中的索引
+    # hit_pad_indices 是對應的PAD在原始數據中的索引
+    
+    # 獲取hit的PIG原始數據
+    hit_pig_data = pig_df.iloc[hit_pig_indices].copy()
+    
+    # 獲取對應的PAD原始數據
+    hit_pad_data = pad_df.iloc[hit_pad_indices].copy()
+    
+    # 重置索引以便合併
+    hit_pad_data = hit_pad_data.reset_index(drop=True)
+    hit_pig_data = hit_pig_data.reset_index(drop=True)
+    
+    # 為檔名和座標添加前綴，AI分類欄位維持原始名稱，但重複欄位需要區分來源
+    pad_columns = {}
+    for col in hit_pad_data.columns:
+        if col in ['Filename', 'ROI_X', 'ROI_Y']:
+            pad_columns[col] = f"PAD_{col}"
+        else:
+            pad_columns[col] = col  # AI分類欄位維持原始名稱
+    
+    hit_pad_data = hit_pad_data.rename(columns=pad_columns)
+    
+    pig_columns = {}
+    for col in hit_pig_data.columns:
+        if col in ['Filename', 'ROI_X', 'ROI_Y']:
+            pig_columns[col] = f"PIG_{col}"
+        else:
+            # 檢查是否會造成重複欄位
+            if col in hit_pad_data.columns:
+                pig_columns[col] = f"PIG_{col}"  # 重複欄位加前綴
+            else:
+                pig_columns[col] = col  # 不重複的AI分類欄位維持原始名稱
+    
+    hit_pig_data = hit_pig_data.rename(columns=pig_columns)
+    
+    # 合併PAD和PIG數據
+    merged_data = pd.concat([hit_pad_data, hit_pig_data], axis=1)
+    
+    # 重新排列欄位順序：基本資訊在前，AI分類在後
+    # 獲取所有欄位
+    all_columns = list(merged_data.columns)
+    
+    # 分離基本資訊欄位（檔名、座標、尺寸）
+    basic_info_cols = []
+    ai_classification_cols = []
+    
+    for col in all_columns:
+        if col in ['PAD_Filename', 'PAD_ROI_X', 'PAD_ROI_Y', 'PIG_Filename', 'PIG_ROI_X', 'PIG_ROI_Y']:
+            basic_info_cols.append(col)
+        elif col in ['width', 'height', 'angle', 'PIG_width', 'PIG_height', 'PIG_angle']:
+            basic_info_cols.append(col)
+        else:
+            ai_classification_cols.append(col)
+    
+    # 重新排列：基本資訊在前，AI分類在後
+    new_columns = basic_info_cols + ai_classification_cols
+    
+    # 重新排列數據
+    merged_data = merged_data[new_columns]
+    
+    # 添加匹配信息
+    merged_data["match_distance"] = matches["dist"][hit_mask]
+    merged_data["match_quality"] = "High" if np.mean(matches["dist"][hit_mask]) < thresh * 0.5 else "Medium"
+    
+    # 保存合併數據
+    merged_csv = os.path.join(OUT_DIR, "merged_hit_data.csv")
+    merged_data.to_csv(merged_csv, index=False, encoding="utf-8-sig")
+    
+    print(f"[輸出] 合併的hit數據: {merged_csv}")
+    print(f"合併數據包含 {len(merged_data)} 行，{len(merged_data.columns)} 欄位")
+    
+    # 顯示統計信息
+    print(f"\n=== 合併數據統計 ===")
+    print(f"命中點數: {len(merged_data)}")
+    print(f"平均匹配距離: {np.mean(merged_data['match_distance']):.2f}")
+    print(f"最大匹配距離: {np.max(merged_data['match_distance']):.2f}")
+    print(f"最小匹配距離: {np.min(merged_data['match_distance']):.2f}")
+    
+    return merged_data
+
+def create_merged_all_data(pig_mapping_df, matches):
+    """
+    創建包含所有數據的合併文件（有配對和沒配對的）
+    """
+    print("\n=== 生成包含所有數據的合併文件 ===")
+    
+    # 首先生成merged_hit_data作為參考
+    hit_data = create_merged_hit_data(pig_mapping_df, matches)
+    
+    # 獲取配對數據的索引
+    hit_mask = matches["is_hit"]
+    hit_pig_indices = np.where(hit_mask)[0]
+    hit_pad_indices = matches["pad_index"][hit_mask]
+    
+    # 直接使用原始的pad_df和pig_df數據，避免數據缺失
+    hit_pad_data = pad_df.iloc[hit_pad_indices].copy()
+    hit_pig_data = pig_df.iloc[hit_pig_indices].copy()
+    
+    # 為PAD數據添加前綴
+    pad_columns = {}
+    for col in hit_pad_data.columns:
+        if col in ['Filename', 'ROI_X', 'ROI_Y']:
+            pad_columns[col] = f"PAD_{col}"
+        else:
+            pad_columns[col] = col
+    
+    hit_pad_data = hit_pad_data.rename(columns=pad_columns)
+    
+    # 為PIG數據添加前綴
+    pig_columns = {}
+    for col in hit_pig_data.columns:
+        if col in ['Filename', 'ROI_X', 'ROI_Y']:
+            pig_columns[col] = f"PIG_{col}"
+        elif col in pad_df.columns:
+            pig_columns[col] = f"PIG_{col}"
+        else:
+            pig_columns[col] = col
+    
+    hit_pig_data = hit_pig_data.rename(columns=pig_columns)
+    
+    # 合併配對的PAD和PIG數據
+    paired_data = []
+    for i in range(len(hit_pad_data)):
+        row = {}
+        # 添加PAD數據
+        for col in hit_pad_data.columns:
+            row[col] = hit_pad_data.iloc[i][col]
+        # 添加PIG數據
+        for col in hit_pig_data.columns:
+            row[col] = hit_pig_data.iloc[i][col]
+        paired_data.append(row)
+    
+    paired_df = pd.DataFrame(paired_data)
+    
+    # 創建未配對的PAD數據
+    unpaired_pad_indices = set(range(len(pad_df))) - set(hit_pad_indices)
+    unpaired_pad_data = pad_df.iloc[list(unpaired_pad_indices)].copy()
+    
+    # 為未配對的PAD數據添加前綴
+    pad_columns_unpaired = {}
+    for col in unpaired_pad_data.columns:
+        if col in ['Filename', 'ROI_X', 'ROI_Y']:
+            pad_columns_unpaired[col] = f"PAD_{col}"
+        else:
+            pad_columns_unpaired[col] = col
+    
+    unpaired_pad_data = unpaired_pad_data.rename(columns=pad_columns_unpaired)
+    
+    # 為未配對的PAD數據添加空的PIG欄位
+    for col in paired_df.columns:
+        if col not in unpaired_pad_data.columns:
+            unpaired_pad_data[col] = "-"
+    
+    # 創建未配對的PIG數據
+    unpaired_pig_indices = set(range(len(pig_df))) - set(hit_pig_indices)
+    unpaired_pig_data = pig_df.iloc[list(unpaired_pig_indices)].copy()
+    
+    # 為未配對的PIG數據添加前綴
+    pig_columns_unpaired = {}
+    for col in unpaired_pig_data.columns:
+        if col in ['Filename', 'ROI_X', 'ROI_Y']:
+            pig_columns_unpaired[col] = f"PIG_{col}"
+        elif col in pad_df.columns:
+            pig_columns_unpaired[col] = f"PIG_{col}"
+        else:
+            pig_columns_unpaired[col] = col
+    
+    unpaired_pig_data = unpaired_pig_data.rename(columns=pig_columns_unpaired)
+    
+    # 為未配對的PIG數據添加空的PAD欄位
+    for col in paired_df.columns:
+        if col not in unpaired_pig_data.columns:
+            unpaired_pig_data[col] = "-"
+    
+    # 合併所有數據
+    all_merged_data = pd.concat([paired_df, unpaired_pad_data, unpaired_pig_data], ignore_index=True)
+    
+    # 重新排列欄位順序：與merged_hit_data.csv保持一致
+    basic_info_cols = []
+    ai_classification_cols = []
+    
+    for col in all_merged_data.columns:
+        if col in ['PAD_Filename', 'PAD_ROI_X', 'PAD_ROI_Y', 'PIG_Filename', 'PIG_ROI_X', 'PIG_ROI_Y']:
+            basic_info_cols.append(col)
+        elif col in ['width', 'height', 'angle', 'PIG_width', 'PIG_height', 'PIG_angle']:
+            basic_info_cols.append(col)
+        else:
+            ai_classification_cols.append(col)
+    
+    # 重新排列：基本資訊在前，AI分類在後
+    new_columns = basic_info_cols + ai_classification_cols
+    all_merged_data = all_merged_data[new_columns]
+    
+    # 添加匹配信息
+    all_merged_data["match_distance"] = "-"
+    all_merged_data["match_quality"] = "-"
+    
+    # 為配對的數據添加匹配信息
+    for i in range(len(hit_pig_indices)):
+        all_merged_data.iloc[i, all_merged_data.columns.get_loc("match_distance")] = matches["dist"][hit_mask][i]
+        all_merged_data.iloc[i, all_merged_data.columns.get_loc("match_quality")] = "High" if matches["dist"][hit_mask][i] < thresh * 0.5 else "Medium"
+    
+    # 保存合併數據
+    all_merged_csv = os.path.join(OUT_DIR, "merged_all_data.csv")
+    all_merged_data.to_csv(all_merged_csv, index=False, encoding="utf-8-sig")
+    
+    print(f"[輸出] 包含所有數據的合併文件: {all_merged_csv}")
+    print(f"總數據行數: {len(all_merged_data)}")
+    print(f"配對數據: {len(paired_df)} 行")
+    print(f"未配對PAD: {len(unpaired_pad_data)} 行")
+    print(f"未配對PIG: {len(unpaired_pig_data)} 行")
+    
+    # 顯示統計信息
+    print(f"\n=== 統計信息 ===")
+    print(f"總PAD數據: {len(pad_df)}")
+    print(f"總PIG數據: {len(pig_df)}")
+    print(f"配對成功: {len(paired_df)}")
+    print(f"未配對PAD: {len(unpaired_pad_data)}")
+    print(f"未配對PIG: {len(unpaired_pig_data)}")
+    
+    return all_merged_data
 
 def toggle_flipx(event=None):
     global flip_x
