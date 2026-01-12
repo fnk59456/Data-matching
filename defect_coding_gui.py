@@ -222,7 +222,7 @@ class DefectCodingGUI:
             messagebox.showerror("錯誤", f"載入失敗: {e}")
     
     def select_origin(self):
-        """選擇原點"""
+        """選擇原點（選擇最近的数据點作為原點）"""
         if self.df is None:
             messagebox.showerror("錯誤", "請先載入CSV檔案")
             return
@@ -237,15 +237,51 @@ class DefectCodingGUI:
         ax.set_xlabel('ROI_X')
         ax.set_ylabel('ROI_Y')
         ax.invert_yaxis()  # 垂直翻轉Y軸
-        ax.set_title('Select Origin (0,0) - Click anywhere on the plot')
+        ax.set_title('Select Origin (0,0) - Click near a data point')
         ax.legend()
         ax.grid(True, alpha=0.3)
         
         def on_click(event):
             if event.inaxes == ax and event.button == 1:
-                self.origin_x = event.xdata
-                self.origin_y = event.ydata
-                self.origin_label.config(text=f"原點: ({self.origin_x:.1f}, {self.origin_y:.1f})")
+                # 獲取點擊位置的數據座標
+                click_x = event.xdata
+                click_y = event.ydata
+                
+                if click_x is None or click_y is None:
+                    return
+                
+                # 計算點擊位置到所有數據點的距離
+                distances = np.sqrt((self.df['ROI_X'] - click_x)**2 + 
+                                  (self.df['ROI_Y'] - click_y)**2)
+                
+                # 找到最近的数据點索引
+                nearest_idx = distances.idxmin()
+                nearest_distance = distances[nearest_idx]
+                
+                # 使用最近数据點的座標作為原點
+                self.origin_x = self.df.loc[nearest_idx, 'ROI_X']
+                self.origin_y = self.df.loc[nearest_idx, 'ROI_Y']
+                
+                # 高亮顯示選中的數據點
+                ax.scatter(self.origin_x, self.origin_y, 
+                          c='red', s=200, marker='x', linewidths=3, 
+                          label='Selected Origin', zorder=10)
+                ax.text(self.origin_x, self.origin_y, 
+                       f' Origin\n({self.origin_x:.1f}, {self.origin_y:.1f})',
+                       fontsize=10, color='red', weight='bold',
+                       verticalalignment='bottom', horizontalalignment='center')
+                plt.draw()
+                
+                # 更新標籤
+                self.origin_label.config(text=f"原點: ({self.origin_x:.1f}, {self.origin_y:.1f}) [距離: {nearest_distance:.1f}]")
+                
+                print(f"點擊位置: ({click_x:.1f}, {click_y:.1f})")
+                print(f"最近數據點索引: {nearest_idx}")
+                print(f"選中原點: ({self.origin_x:.1f}, {self.origin_y:.1f})")
+                print(f"距離: {nearest_distance:.1f}")
+                
+                # 延遲關閉，讓用戶看到選中的點
+                plt.pause(1.0)
                 plt.close()
         
         fig.canvas.mpl_connect('button_press_event', on_click)
@@ -375,10 +411,9 @@ class DefectCodingGUI:
             self.df['relative_x'] = self.df['ROI_X'] - self.origin_x
             self.df['relative_y'] = self.df['ROI_Y'] - self.origin_y
             
-            # 計算行列（考慮pitch浮動容差）
-            tolerance = 0.1  # 10%的容差
-            self.df['row'] = np.round(self.df['relative_y'] / self.grid_size + tolerance).astype(int)
-            self.df['col'] = np.round(self.df['relative_x'] / self.grid_size + tolerance).astype(int)
+            # 計算行列（使用四捨五入，天然的 ±0.5 grid 對稱容差）
+            self.df['row'] = np.round(self.df['relative_y'] / self.grid_size).astype(int)
+            self.df['col'] = np.round(self.df['relative_x'] / self.grid_size).astype(int)
             
             # 如果啟用垂直翻轉Row座標，則將Row值取負
             if self.flip_row_coords_var.get():

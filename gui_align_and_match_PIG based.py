@@ -11,7 +11,7 @@ from scipy.spatial import cKDTree
 
 # ======== 可調參數 ========
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-DATA_DIR = os.path.join(BASE_DIR, "data")
+DATA_DIR = os.path.join(BASE_DIR, "sc_output")
 PAD_CSV  = os.path.join(DATA_DIR, "summary_pad.csv")
 PIG_CSV  = os.path.join(DATA_DIR, "summary_pig.csv")
 OUT_DIR  = os.path.join(BASE_DIR, "out_gui_align_split")
@@ -292,9 +292,9 @@ def do_match(event=None):
     matches = {"pig_index": idx, "dist": dist, "is_hit": is_hit}
     
     # 在左邊顯示所有點，用不同顏色區分
-    # 1. 匹配的PAD點（綠色實心）
-    hit_pad_points = PAD_aligned[is_hit]
-    sc_hits.set_offsets(hit_pad_points)
+    # 1. 匹配的PAD點（綠色實心）- 使用對應的PIG原始座標
+    hit_pig_points = PIG[matches["pig_index"][is_hit]]
+    sc_hits.set_offsets(hit_pig_points)
     
     # 2. 未匹配的PAD點（橘色實心）
     miss_pad_points = PAD_aligned[~is_hit]
@@ -640,8 +640,8 @@ def create_merged_union_data(pad_mapping_df, matches):
         
         # 基本資訊（使用PIG座標系）
         row['Filename'] = pad_data['Filename']
-        row['ROI_X'] = PAD_aligned[pad_idx, 0]  # 對齊後的PAD座標（PIG座標系）
-        row['ROI_Y'] = PAD_aligned[pad_idx, 1]
+        row['ROI_X'] = PIG[pig_idx, 0]  # 對應的PIG原始座標
+        row['ROI_Y'] = PIG[pig_idx, 1]
         
         # PAD的size和AI分類數據
         for col in pad_data.index:
